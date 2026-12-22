@@ -5449,6 +5449,147 @@ def ekhata_download():
                      download_name="e-Khata-Made-Easy-Karnataka-Guide.pdf")
 
 
+# ═══════════════════════════════════════════════════════════════════
+# 4-Question Insurance Guide (PDF) — paid download, ₹99.
+# Price is fixed server-side. Download access = HMAC-signed token issued ONLY after
+# Razorpay signature check + payment fetch (captured, right order, ₹99).
+# The PDF in _private/ is AES-256 password-protected (the repo is public). The password
+# lives only in the Railway env var INSGUIDE_PDF_PW; the server unlocks it in memory
+# for paying buyers. Without that env var the product is "unavailable" and nobody is charged.
+# ═══════════════════════════════════════════════════════════════════
+INSGUIDE_PRICE_PAISE = 9900
+INSGUIDE_TOKEN_TTL = 365 * 24 * 3600
+INSGUIDE_PDF_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_private", "insurance-guide.pdf")
+_insguide_cache = {}
+
+
+def _insguide_make_token(order_id, payment_id):
+    exp = int(_time.time()) + INSGUIDE_TOKEN_TTL
+    body = f"insguide|{order_id}|{payment_id}|{exp}"
+    sig = hmac.new(_ekhata_secret(), body.encode(), hashlib.sha256).hexdigest()
+    return base64.urlsafe_b64encode(f"{body}|{sig}".encode()).decode().rstrip("=")
+
+
+def _insguide_read_token(token):
+    """Returns (order_id, payment_id) for a valid, unexpired insurance-guide token, else None."""
+    try:
+        raw = base64.urlsafe_b64decode(str(token) + "=" * (-len(str(token)) % 4)).decode()
+        prod, order_id, payment_id, exp, sig = raw.split("|")
+        if prod != "insguide":
+            return None
+        body = f"{prod}|{order_id}|{payment_id}|{exp}"
+        good = hmac.new(_ekhata_secret(), body.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(good, sig) or int(exp) < int(_time.time()):
+            return None
+        return order_id, payment_id
+    except Exception:
+        return None
+
+
+def _insguide_pdf_bytes():
+    """Unlocks the protected PDF in memory (cached). Returns bytes or None."""
+    if "pdf" in _insguide_cache:
+        return _insguide_cache["pdf"]
+    pw = os.environ.get("INSGUIDE_PDF_PW", "")
+    if not pw or not os.path.isfile(INSGUIDE_PDF_PATH):
+        return None
+    try:
+        doc = fitz.open(INSGUIDE_PDF_PATH)
+        if doc.needs_pass and not doc.authenticate(pw):
+            print("insguide: wrong INSGUIDE_PDF_PW")
+            return None
+        data = doc.tobytes(encryption=fitz.PDF_ENCRYPT_NONE)
+        doc.close()
+        _insguide_cache["pdf"] = data
+        return data
+    except Exception as e:
+        print(f"insguide unlock error: {e}")
+        return None
+
+
+def _insguide_ready():
+    return (_insguide_pdf_bytes() is not None
+            and bool(os.environ.get("RAZORPAY_KEY_ID")) and bool(os.environ.get("RAZORPAY_KEY_SECRET")))
+
+
+@app.route("/api/insguide/status", methods=["GET", "OPTIONS"])
+def insguide_status():
+    return jsonify({"available": _insguide_ready()})
+
+
+@app.route("/api/insguide/create-order", methods=["POST", "OPTIONS"])
+def insguide_create_order():
+    if request.method == "OPTIONS":
+        return "", 200
+    if not _insguide_ready():
+        return jsonify({"error": "Service temporarily unavailable. You have not been charged."}), 503
+    try:
+        order = rzp.order.create({
+            "amount": INSGUIDE_PRICE_PAISE,  # hardcoded, never trust the client
+            "currency": "INR",
+            "receipt": f"insg_{os.urandom(5).hex()}",
+            "notes": {"product": "insurance-guide-pdf"},
+        })
+        return jsonify({"order_id": order["id"], "amount": order["amount"],
+                        "currency": order["currency"], "razorpay_key": os.environ.get("RAZORPAY_KEY_ID")})
+    except Exception as e:
+        print(f"insguide create-order error: {e}")
+        return jsonify({"error": "Could not start payment. Please try again."}), 500
+
+
+@app.route("/api/insguide/verify", methods=["POST", "OPTIONS"])
+def insguide_verify():
+    """Idempotent: re-verifying the same payment returns a token again, never a second order."""
+    if request.method == "OPTIONS":
+        return "", 200
+    d = request.get_json(silent=True) or {}
+    order_id, payment_id, sig = d.get("razorpay_order_id"), d.get("razorpay_payment_id"), d.get("razorpay_signature")
+    if not all([order_id, payment_id, sig]):
+        return jsonify({"success": False, "error": "Missing fields."}), 400
+    expected = hmac.new(os.environ.get("RAZORPAY_KEY_SECRET", "").encode(),
+                        f"{order_id}|{payment_id}".encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(str(expected), str(sig)):
+        return jsonify({"success": False, "error": "Payment verification failed."}), 400
+    try:
+        pay = rzp.payment.fetch(payment_id)
+        if pay.get("order_id") != order_id or pay.get("amount") != INSGUIDE_PRICE_PAISE or pay.get("currency") != "INR":
+            return jsonify({"success": False, "error": "Payment details do not match."}), 400
+        if pay.get("status") == "authorized":
+            try:
+                pay = rzp.payment.capture(payment_id, INSGUIDE_PRICE_PAISE)
+            except Exception as ce:
+                print(f"insguide capture error: {ce}")
+        if pay.get("status") != "captured":
+            return jsonify({"success": False, "pending": True, "error": "Payment not confirmed yet."}), 202
+    except Exception as e:
+        print(f"insguide verify error: {e}")
+        return jsonify({"success": False, "error": "Could not confirm payment. Please contact support with your payment ID."}), 502
+    return jsonify({"success": True, "token": _insguide_make_token(order_id, payment_id), "payment_id": payment_id})
+
+
+@app.route("/api/insguide/session", methods=["POST", "OPTIONS"])
+def insguide_session():
+    if request.method == "OPTIONS":
+        return "", 200
+    if not _insguide_read_token((request.get_json(silent=True) or {}).get("token")):
+        return jsonify({"valid": False}), 401
+    return jsonify({"valid": True})
+
+
+@app.route("/api/insguide/download", methods=["POST", "OPTIONS"])
+def insguide_download():
+    """Serves the PDF only for a valid paid token."""
+    if request.method == "OPTIONS":
+        return "", 200
+    if not _insguide_read_token((request.get_json(silent=True) or {}).get("token")):
+        return jsonify({"error": "Payment required."}), 401
+    data = _insguide_pdf_bytes()
+    if data is None:
+        return jsonify({"error": "File unavailable. Please contact support."}), 503
+    return Response(data, mimetype="application/pdf",
+                    headers={"Content-Disposition": 'attachment; filename="4-Question-Insurance-Guide.pdf"'})
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port)

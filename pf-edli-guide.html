@@ -176,10 +176,12 @@
     <p>Disability, accident death, normal death, hospital bill: what does your family actually get? A plain-language PDF with comparison tables, claim steps and worksheets you can fill in.</p>
     <img src="/insurance-guide-cover-art.jpg" alt="Family sheltered under an umbrella" width="900" height="630"/>
     <div class="buybox">
-      <div class="price"><span>₹99</span> one-time · PDF · 53 pages</div>
+      <div class="price"><span>₹99</span> one-time · PDF · 55 pages</div>
       <button class="buy" id="buyBtn" type="button">Buy for ₹99 and download</button>
       <button class="buy own" id="dlBtn" type="button" style="display:none">You own this: download the PDF</button>
       <div class="msg" id="buyMsg" role="status"></div>
+      <p class="small"><a href="#" id="promoLink">Have a promo code?</a></p>
+      <div id="promoBox" style="display:none;margin-top:.5rem"><input id="promoInput" type="text" autocomplete="off" autocapitalize="characters" placeholder="Enter code" style="padding:11px 14px;border:1px solid var(--border);border-radius:30px;font:inherit;width:220px;max-width:100%;text-align:center"> <button class="buy own" id="promoBtn" type="button" style="margin-top:.4rem">Apply and download</button></div>
       <p class="small">Secure payment by Razorpay (UPI, cards, netbanking). No login. The PDF downloads right after payment.</p>
     </div>
     <h3>What is inside</h3>
@@ -191,10 +193,11 @@
       <li>What happens to your covers when you change jobs</li>
       <li>Claim rejected? The escalation ladder, with official contacts</li>
       <li>Helpline and website directory, document checklist and yearly review</li>
-      <li>PF and EDLI questions answered (also free above), plus official source links</li>
+      <li>Why PF is cut on basic, not total salary, and what that means for your family's EDLI</li>
+      <li>PF and EDLI questions answered, including how to claim online, plus official source links</li>
     </ul>
     <h3>Contents</h3>
-    <ol class="toc"><li>How to Use This Book</li><li>Compare Before You Choose</li><li>Part 1: PMSBY + PMJJBY</li><li>Part 2: RuPay Card Accident Cover</li><li>Part 3: Provident Fund (PF)</li><li>Part 4: Three Words at Work: Mediclaim, GPA, GTLI</li><li>Part 5: ESI</li><li>Part 6: Ayushman Bharat Arogya Karnataka</li><li>Part 7: Health Insurance</li><li>Part 8: Term Insurance</li><li>Part 9: Personal Accident Insurance</li><li>Part 10: Delivery and Construction Workers</li><li>How Much Insurance Does Your Family Need?</li><li>Your Insurance Gap Worksheet</li><li>What Happens When You Change Jobs?</li><li>Claim Rejected? The Escalation Ladder</li><li>Claim Help and Sample Letters</li><li>Official Helpline and Website Directory</li><li>One-Page Summary</li><li>Frequently Asked Questions</li><li>Family Insurance Document Checklist</li><li>Annual Family Insurance Review</li><li>Family Protection Worksheets</li><li>Words to Know</li><li>Sources</li></ol>
+    <ol class="toc"><li>How to Use This Book</li><li>Compare Before You Choose</li><li>Part 1: PMSBY + PMJJBY</li><li>Part 2: RuPay Card Accident Cover</li><li>Part 3: Provident Fund (PF)</li><li>Basic Salary and PF: What Counts for EDLI</li><li>Part 4: Three Words at Work: Mediclaim, GPA, GTLI</li><li>Part 5: ESI</li><li>Part 6: Ayushman Bharat Arogya Karnataka</li><li>Part 7: Health Insurance</li><li>Part 8: Term Insurance</li><li>Part 9: Personal Accident Insurance</li><li>Part 10: Delivery and Construction Workers</li><li>How Much Insurance Does Your Family Need?</li><li>Your Insurance Gap Worksheet</li><li>What Happens When You Change Jobs?</li><li>Claim Rejected? The Escalation Ladder</li><li>Claim Help and Sample Letters</li><li>Official Helpline and Website Directory</li><li>One-Page Summary</li><li>Frequently Asked Questions</li><li>Family Insurance Document Checklist</li><li>Annual Family Insurance Review</li><li>Family Protection Worksheets</li><li>Words to Know</li><li>Sources</li></ol>
     <div class="note">General awareness only. This is not insurance, legal or financial advice and is not connected to any government department, bank or insurer named. Amounts and rules change: confirm with the official source or your policy before you act. Information as of December 2026. Problem with your purchase? Use the Contact form on the <a href="/">homepage</a> with your payment ID.</div>
   </div>
 
@@ -212,7 +215,7 @@ document.querySelectorAll('.sec td').forEach(function(td){var t=td.textContent.t
 (function(){
 var API='https://web-production-456eb.up.railway.app',KEY='insg_token',token=null;
 try{token=localStorage.getItem(KEY);}catch(e){}
-var buy=document.getElementById('buyBtn'),dl=document.getElementById('dlBtn'),msg=document.getElementById('buyMsg');
+var buy=document.getElementById('buyBtn'),dl=document.getElementById('dlBtn'),msg=document.getElementById('buyMsg'),promoLink=document.getElementById('promoLink'),promoBox=document.getElementById('promoBox'),promoInput=document.getElementById('promoInput'),promoBtn=document.getElementById('promoBtn');
 function say(t,bad){msg.textContent=t;msg.className='msg'+(bad?' err':'');}
 function post(p,b){return fetch(API+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});}
 function owned(){buy.style.display='none';dl.style.display='inline-block';}
@@ -222,6 +225,13 @@ function download(){dl.disabled=true;say('Preparing your PDF…');
     say('Downloaded. Save the PDF: it is yours to keep.');dl.disabled=false;
   }).catch(function(){say('Download failed. Please try again, or use the Contact form on the homepage with your payment ID.',1);dl.disabled=false;});}
 dl.onclick=download;
+promoLink.onclick=function(e){e.preventDefault();promoBox.style.display='block';promoInput.focus();};
+promoBtn.onclick=function(){var c=promoInput.value.trim();if(!c){say('Enter your promo code.',1);return;}
+  promoBtn.disabled=true;say('Checking code…');
+  post('/api/insguide/redeem',{code:c}).then(function(r){return r.json();}).then(function(j){
+    if(j.success){token=j.token;say('Code accepted.');download();}else{say(j.error||'That code is not valid.',1);}promoBtn.disabled=false;
+  }).catch(function(){say('Network problem. Please try again.',1);promoBtn.disabled=false;});};
+
 if(token){post('/api/insguide/session',{token:token}).then(function(r){return r.json();}).then(function(j){if(j.valid)owned();else{try{localStorage.removeItem(KEY);}catch(e){}token=null;}}).catch(function(){});}
 fetch(API+'/api/insguide/status').then(function(r){return r.json();}).then(function(j){if(!j.available&&!token){buy.disabled=true;buy.textContent='Coming soon';say('Purchases open shortly.');}}).catch(function(){});
 function verify(r,n){post('/api/insguide/verify',r).then(function(x){return x.json().then(function(j){return {s:x.status,j:j};});}).then(function(o){

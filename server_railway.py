@@ -5463,8 +5463,8 @@ INSGUIDE_PDF_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_p
 _insguide_cache = {}
 
 
-def _insguide_make_token(order_id, payment_id):
-    exp = int(_time.time()) + INSGUIDE_TOKEN_TTL
+def _insguide_make_token(order_id, payment_id, ttl=INSGUIDE_TOKEN_TTL):
+    exp = int(_time.time()) + ttl
     body = f"insguide|{order_id}|{payment_id}|{exp}"
     sig = hmac.new(_ekhata_secret(), body.encode(), hashlib.sha256).hexdigest()
     return base64.urlsafe_b64encode(f"{body}|{sig}".encode()).decode().rstrip("=")
@@ -5565,6 +5565,28 @@ def insguide_verify():
         print(f"insguide verify error: {e}")
         return jsonify({"success": False, "error": "Could not confirm payment. Please contact support with your payment ID."}), 502
     return jsonify({"success": True, "token": _insguide_make_token(order_id, payment_id), "payment_id": payment_id})
+
+
+# One-off owner test code (only its SHA-256 is stored here, so the code cannot be read from the repo).
+# Gives a 24-hour download token without payment, and stops working after the expiry below.
+INSGUIDE_PROMO_SHA256 = "bc02402997f2860545874bc57fcba93a7d2255d9c903e8cd89ae9373e1409824"
+INSGUIDE_PROMO_EXPIRES = 1798568940  # 2026-12-29 23:59 IST
+
+
+@app.route("/api/insguide/redeem", methods=["POST", "OPTIONS"])
+def insguide_redeem():
+    if request.method == "OPTIONS":
+        return "", 200
+    if not _insguide_ready():
+        return jsonify({"success": False, "error": "Service temporarily unavailable."}), 503
+    code = str((request.get_json(silent=True) or {}).get("code", "")).strip().upper()
+    good = hmac.compare_digest(hashlib.sha256(code.encode()).hexdigest(), INSGUIDE_PROMO_SHA256)
+    if not good:
+        return jsonify({"success": False, "error": "That code is not valid."}), 400
+    if _time.time() > INSGUIDE_PROMO_EXPIRES:
+        return jsonify({"success": False, "error": "That code has expired."}), 410
+    print("insguide: promo code redeemed")
+    return jsonify({"success": True, "token": _insguide_make_token("promo", "promo", 24 * 3600)})
 
 
 @app.route("/api/insguide/session", methods=["POST", "OPTIONS"])
